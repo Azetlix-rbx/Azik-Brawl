@@ -1,0 +1,283 @@
+name: Build BS Server APK
+on:
+  workflow_dispatch:
+  push:
+env:
+  SERVER_REPO: https://github.com/LkPrtctrd/BSL-V53
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("com.chaquo.python")
+          }
+          android {
+              namespace = "com.example.bsserver"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.bsserver"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1"
+                  ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          chaquopy {
+              defaultConfig { version = "3.11" }
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+              <application android:label="BS Server" android:theme="@android:style/Theme.DeviceDefault">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".ServerService" android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="local game server" />
+                  </service>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsserver
+          cat > app/src/main/java/com/example/bsserver/MainActivity.kt <<'EOF_FILE'
+          package com.example.bsserver
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Typeface
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.Process
+          import android.view.View
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              private lateinit var logView: TextView
+              private lateinit var scroll: ScrollView
+              private lateinit var pkg: EditText
+              private val h = Handler(Looper.getMainLooper())
+              private val tick = object : Runnable {
+                  override fun run() {
+                      val t = ServerLog.text()
+                      if (t != logView.text.toString()) { logView.text = t; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+                      h.postDelayed(this, 500)
+                  }
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+                  val prefs = getSharedPreferences("p", MODE_PRIVATE)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 64, 32, 32) }
+                  root.addView(TextView(this).apply {
+                      text = "В клиенте игры укажи адрес 127.0.0.1, порт 9339.\nНиже впиши имя пакета игры (Настройки → Приложения → игра → О приложении)."
+                      textSize = 14f
+                  })
+                  pkg = EditText(this).apply { hint = "com.supercell.brawlstars"; setText(prefs.getString("pkg", "")); setSingleLine() }
+                  root.addView(pkg)
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  row.addView(Button(this).apply { text = "Запустить всё"; setOnClickListener { startAll(prefs) } },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  row.addView(Button(this).apply { text = "Игра"; setOnClickListener { launchGame(prefs) } },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  row.addView(Button(this).apply { text = "Стоп"; setOnClickListener { stopAll() } },
+                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                  root.addView(row)
+                  logView = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
+                  scroll = ScrollView(this).apply { addView(logView) }
+                  root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                  setContentView(root)
+              }
+
+              override fun onResume() { super.onResume(); h.post(tick) }
+              override fun onPause() { super.onPause(); h.removeCallbacks(tick) }
+
+              private fun startServer() { startForegroundService(Intent(this, ServerService::class.java)) }
+
+              private fun startAll(prefs: android.content.SharedPreferences) {
+                  prefs.edit().putString("pkg", pkg.text.toString().trim()).apply()
+                  startServer()
+                  var tries = 0
+                  val w = object : Runnable {
+                      override fun run() {
+                          if (ServerLog.ready) launchGame(prefs)
+                          else if (++tries < 60) h.postDelayed(this, 300)
+                          else Toast.makeText(this@MainActivity, "Сервер не поднялся, смотри лог", Toast.LENGTH_LONG).show()
+                      }
+                  }
+                  h.post(w)
+              }
+
+              private fun launchGame(prefs: android.content.SharedPreferences) {
+                  val p = pkg.text.toString().trim()
+                  prefs.edit().putString("pkg", p).apply()
+                  if (p.isEmpty()) { Toast.makeText(this, "Впиши имя пакета игры", Toast.LENGTH_LONG).show(); return }
+                  val i = packageManager.getLaunchIntentForPackage(p)
+                  if (i == null) Toast.makeText(this, "Игра не найдена: $p", Toast.LENGTH_LONG).show() else startActivity(i)
+              }
+
+              private fun stopAll() {
+                  stopService(Intent(this, ServerService::class.java))
+                  Process.killProcess(Process.myPid())   // останавливает Python-сервер
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsserver
+          cat > app/src/main/java/com/example/bsserver/ServerService.kt <<'EOF_FILE'
+          package com.example.bsserver
+
+          import android.app.*
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.content.res.AssetManager
+          import android.os.Build
+          import android.os.IBinder
+          import com.chaquo.python.Python
+          import com.chaquo.python.android.AndroidPlatform
+          import java.io.File
+          import java.util.function.Consumer
+
+          object ServerLog {
+              private val lines = ArrayList<String>()
+              @Volatile var running = false
+              @Volatile var ready = false
+              @Synchronized fun add(s: String) { lines.add(s); if (lines.size > 300) lines.removeAt(0) }
+              @Synchronized fun text(): String = lines.joinToString("\n")
+          }
+
+          class ServerService : Service() {
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  nm.createNotificationChannel(NotificationChannel("srv", "Server", NotificationManager.IMPORTANCE_LOW))
+                  val n = Notification.Builder(this, "srv").setContentTitle("BS Server работает")
+                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  else startForeground(1, n)
+
+                  if (!ServerLog.running) {
+                      ServerLog.running = true
+                      Thread {
+                          try {
+                              ServerLog.add("Подготовка сервера...")
+                              val dir = File(filesDir, "server")
+                              if (!File(dir, "Main.py").exists()) copyAssets(assets, "server", dir)
+                              if (!Python.isStarted()) Python.start(AndroidPlatform(this))
+                              ServerLog.add("Запуск Python...")
+                              Python.getInstance().getModule("runner").callAttr("run", dir.absolutePath,
+                                  Consumer<String> { s ->
+                                      ServerLog.add(s)
+                                      if (s.contains("Heart beats") || s.contains("beats on")) ServerLog.ready = true
+                                  })
+                          } catch (e: Throwable) {
+                              ServerLog.add("Ошибка: " + e)
+                          }
+                          ServerLog.running = false
+                          ServerLog.ready = false
+                      }.start()
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun copyAssets(am: AssetManager, src: String, dst: File) {
+                  val list = am.list(src) ?: emptyArray()
+                  if (list.isEmpty()) {
+                      try {
+                          am.open(src).use { i -> dst.parentFile?.mkdirs(); dst.outputStream().use { o -> i.copyTo(o) } }
+                      } catch (e: Exception) { dst.mkdirs() }
+                  } else {
+                      dst.mkdirs()
+                      for (name in list) copyAssets(am, "$src/$name", File(dst, name))
+                  }
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/python
+          cat > app/src/main/python/runner.py <<'EOF_FILE'
+          import os, sys, runpy, traceback
+
+          class _Out:
+              def __init__(self, cb):
+                  self.cb = cb
+              def write(self, s):
+                  if s and s.strip():
+                      self.cb.accept(s.rstrip())
+              def flush(self):
+                  pass
+
+          def run(path, cb):
+              sys.stdout = _Out(cb)
+              sys.stderr = _Out(cb)
+              os.chdir(path)
+              sys.path.insert(0, path)
+              try:
+                  runpy.run_path(os.path.join(path, "Main.py"), run_name="__main__")
+              except BaseException:
+                  cb.accept(traceback.format_exc())
+          EOF_FILE
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+              id("com.chaquo.python") version "16.1.0" apply false
+          }
+          EOF_FILE
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "bsserver"
+          include(":app")
+          EOF_FILE
+      - name: Download server code
+        run: |
+          git clone --depth 1 "$SERVER_REPO" app/src/main/assets/server
+          rm -rf app/src/main/assets/server/.git app/src/main/assets/server/Screenshots
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bsserver-apk
+          path: app/build/outputs/apk/debug/*.apk
