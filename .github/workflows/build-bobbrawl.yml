@@ -1,13 +1,12 @@
-name: Build BS Server APK
+name: Build BobBrawl APK
 on:
   workflow_dispatch:
   push:
-env:
-  SERVER_REPO: https://github.com/LkPrtctrd/BSL-V53
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Create project files
         run: |
           mkdir -p app
@@ -21,7 +20,7 @@ jobs:
               namespace = "com.example.bsserver"
               compileSdk = 34
               defaultConfig {
-                  applicationId = "com.example.bsserver"
+                  applicationId = "com.example.bobbrawl"
                   minSdk = 26
                   targetSdk = 34
                   versionCode = 1
@@ -52,7 +51,7 @@ jobs:
                       <category android:name="android.intent.category.LAUNCHER" />
                   </intent>
               </queries>
-              <application android:label="Azik Brawl" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault">
+              <application android:label="BobBrawl" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -123,7 +122,7 @@ jobs:
                       setPadding(dp(16), dp(48), dp(16), dp(16))
                   }
                   root.addView(TextView(this).apply {
-                      text = "AZIK BRAWL"; textSize = 30f; setTypeface(null, Typeface.BOLD)
+                      text = "BOB BRAWL"; textSize = 30f; setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.parseColor("#FFC700")); gravity = Gravity.CENTER
                   })
                   status = TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(12)) }
@@ -237,7 +236,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val nm = getSystemService(NotificationManager::class.java)
                   nm.createNotificationChannel(NotificationChannel("srv", "Server", NotificationManager.IMPORTANCE_LOW))
-                  val n = Notification.Builder(this, "srv").setContentTitle("BS Server работает")
+                  val n = Notification.Builder(this, "srv").setContentTitle("BobBrawl работает")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
                       .build()
@@ -326,10 +325,11 @@ jobs:
           rootProject.name = "bsserver"
           include(":app")
           EOF_FILE
-      - name: Download server code
+      - name: Add server code from repo folder server/
         run: |
-          git clone --depth 1 "$SERVER_REPO" app/src/main/assets/server
-          rm -rf app/src/main/assets/server/.git app/src/main/assets/server/Screenshots
+          rm -rf app/src/main/assets/server
+          mkdir -p app/src/main/assets
+          cp -r server app/src/main/assets/server
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -343,5 +343,5 @@ jobs:
       - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: bsserver-apk
+          name: bobbrawl-apk
           path: app/build/outputs/apk/debug/*.apk
