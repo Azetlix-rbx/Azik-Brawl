@@ -13,21 +13,21 @@ class Player:
     Thumbnail = 0
     Namecolor = 0
     Region = "RU"
-    ContentCreator = "BSL-V53"
+    ContentCreator = "BSL-V55"
 
     Coins = 99999
     Gems = 99999
     Blings = 0
-    Trophies = 50000
-    HighestTrophies = 50000
-    TrophyRoadTier = 334
+    Trophies = 70000
+    HighestTrophies = 70000
+    TrophyRoadTier = 454
     Experience = 99999
     Level = 500
     Tokens = 200
     TokensDoubler = 1000
 
     SelectedSkins = {}
-    SelectedBrawlers = [76, 76, 76]
+    SelectedBrawlers = [80, 80, 80]
     RandomizerSelectedSkins = []
     OwnedPins = []
     OwnedThumbnails = []
@@ -109,6 +109,10 @@ class Player:
         75: {'CardID': 633, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
         76: {'CardID': 642, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
         77: {'CardID': 655, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
+        78: {'CardID': 663, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
+        79: {'CardID': 671, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
+        80: {'CardID': 730, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
+        81: {'CardID': 748, 'Trophies': 1250, 'HighestTrophies': 1250, 'PowerLevel': 1},
     }
 
     def __init__(self):

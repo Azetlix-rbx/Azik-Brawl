@@ -41,8 +41,8 @@ class LoginMessage(PiranhaMessage):
         super().decode(fields)
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
-        if fields["ClientMajor"]==53:
+    def execute(message, calling_instance, fields):
+        if fields["ClientMajor"]==55:
             calling_instance.player.ClientVersion = f'{str(fields["ClientMajor"])}.{str(fields["ClientBuild"])}.{str(fields["ClientMinor"])}'
             fields["Socket"] = calling_instance.client
             db_instance = DatabaseHandler()
@@ -52,9 +52,8 @@ class LoginMessage(PiranhaMessage):
             else:
                 db_instance.createAccount(calling_instance.player.getDataTemplate(fields["AccountID"][0], fields["AccountID"][1], fields["PassToken"]))
             ClientsManager.AddPlayer(calling_instance.player.ID, calling_instance.client)
-            Messaging.sendMessage(20104, fields, cryptoInit, calling_instance.player)
-            Messaging.sendMessage(24101, fields, cryptoInit, calling_instance.player)
-            Messaging.sendMessage(24399, fields, cryptoInit, calling_instance.player)
+            Messaging.sendMessage(20104, fields, calling_instance.player)
+            Messaging.sendMessage(24101, fields, calling_instance.player)
 
     def getMessageType(self):
         return 10101

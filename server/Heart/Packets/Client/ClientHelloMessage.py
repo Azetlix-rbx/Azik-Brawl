@@ -24,9 +24,9 @@ class ClientHelloMessage(PiranhaMessage):
         super().decode(fields)
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         fields["Socket"] = calling_instance.client
-        Messaging.sendMessage(20100, fields, cryptoInit)
+        Messaging.sendMessage(20100, fields)
 
     def getMessageType(self):
         return 10100

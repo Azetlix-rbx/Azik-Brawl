@@ -16,9 +16,9 @@ class GoHomeFromOfflinePractiseMessage(PiranhaMessage):
         self.readBoolean()
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         fields["Socket"] = calling_instance.client
-        Messaging.sendMessage(24101, fields, cryptoInit, calling_instance.player)
+        Messaging.sendMessage(24101, fields, calling_instance.player)
 
     def getMessageType(self):
         return 14109

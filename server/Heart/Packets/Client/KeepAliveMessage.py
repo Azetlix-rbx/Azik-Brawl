@@ -14,9 +14,9 @@ class KeepAliveMessage(PiranhaMessage):
     def decode(self):
         return {}
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         fields["Socket"] = calling_instance.client
-        Messaging.sendMessage(20108, fields, cryptoInit)
+        Messaging.sendMessage(20108, fields)
 
     def getMessageType(self):
         return 10108

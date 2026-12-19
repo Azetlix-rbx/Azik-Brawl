@@ -19,7 +19,7 @@ class ChangeAvatarNameMessage(PiranhaMessage):
         super().decode(fields)
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         db_instance = DatabaseHandler()
         playerData = db_instance.getPlayer(calling_instance.player.ID)
         playerData["Name"] = fields["Name"]
@@ -27,7 +27,7 @@ class ChangeAvatarNameMessage(PiranhaMessage):
         db_instance.updatePlayerData(playerData, calling_instance)
         fields["Socket"] = calling_instance.client
         fields["Command"] = {"ID": 201}
-        Messaging.sendMessage(24111, fields, cryptoInit, calling_instance.player)
+        Messaging.sendMessage(24111, fields, calling_instance.player)
 
     def getMessageType(self):
         return 10212

@@ -6,8 +6,6 @@ from Heart.Utils.ClientsManager import ClientsManager
 from Heart.Utils.Player import Player
 from Heart.Messaging import MessageManager
 from Heart.Messaging import Messaging
-from Heart.Crypto import Crypto 
-
 
 class Connection(threading.Thread):
     def __init__(self, socket, address):
@@ -27,7 +25,6 @@ class Connection(threading.Thread):
         return data
 
     def run(self):
-        cryptoInit = Crypto()
         try:
             while True:
                 time.sleep(0.001)
@@ -37,9 +34,8 @@ class Connection(threading.Thread):
                     self.timeout = time.time()
                     packetPayload = Connection.recv(self, headerData[1])
                     packetID = headerData[0]
-                    packetPayload = cryptoInit.decryptClient(packetID, bytes(packetPayload))
                     # print("Received", packetID, LogicLaserMessageFactory.getMessageName(packetID), "length", headerData[1], "data", packetPayload, '\n')
-                    MessageManager.receiveMessage(self, packetID, packetPayload, cryptoInit)
+                    MessageManager.receiveMessage(self, packetID, packetPayload)
 
                 if time.time() - self.timeout > 7:
                     print(f"Client with ip: {self.address} disconnected!")

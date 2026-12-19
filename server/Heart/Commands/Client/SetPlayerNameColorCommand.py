@@ -18,7 +18,7 @@ class SetPlayerNameColorCommand(LogicCommand):
         LogicCommand.parseFields(fields)
         return fields
 
-    def execute(self, calling_instance, fields, cryptoInit):
+    def execute(self, calling_instance, fields):
         db = DatabaseHandler()
         pl = db.getPlayer(calling_instance.player.ID)
         pl["Namecolor"]=fields["NameColor"]

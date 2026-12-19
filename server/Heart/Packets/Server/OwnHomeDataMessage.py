@@ -64,7 +64,7 @@ class OwnHomeDataMessage(PiranhaMessage):
 
         self.writeVInt(1) # RewardCount
 
-        self.writeVInt(38)  # ItemType
+        self.writeVInt(45)  # ItemType
         self.writeVInt(1337) # Amount
         self.writeDataReference(0)  # CsvID
         self.writeVInt(0) # SkinID
@@ -82,7 +82,7 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeString('Offer') # Text
         self.writeVInt(0)
         self.writeVInt(0)
-        self.writeString("offer_bgr_xmas23") # Background
+        self.writeString("offer_bgr_squad") # Background
         self.writeVInt(0)
         self.writeBoolean(False) # This purchase is already being processed
         self.writeVInt(0) # Type Benefit
@@ -108,6 +108,8 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeVInt(0)
         self.writeVInt(0)
         self.writeVInt(0)
+        self.writeBoolean(False)
+        self.writeBoolean(False)
         
         self.writeVInt(20)
         self.writeVInt(1428)
@@ -141,7 +143,7 @@ class OwnHomeDataMessage(PiranhaMessage):
 
         self.writeVInt(1)
         for season in range(1):
-            self.writeVInt(22-1)
+            self.writeVInt(26-1)
             self.writeVInt(40000)
             self.writeBoolean(True)
             self.writeVInt(0)
@@ -187,15 +189,15 @@ class OwnHomeDataMessage(PiranhaMessage):
 
         self.writeInt(0)
         self.writeVInt(0)
-        self.writeVInt(16)
-        self.writeVInt(76)
+        self.writeDataReference(16, 80)
         self.writeBoolean(False)
+        self.writeVInt(0)
         self.writeVInt(0)
         self.writeVInt(0)
 
         self.writeVInt(2023189)
 
-        self.writeVInt(35) # event slot id
+        self.writeVInt(36) # event slot id
         self.writeVInt(1)
         self.writeVInt(2)
         self.writeVInt(3)
@@ -231,16 +233,17 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeVInt(33)
         self.writeVInt(34)
         self.writeVInt(35)
+        self.writeVInt(36)
 
         self.writeVInt(1)
 
-        self.writeVInt(4)
-        self.writeVInt(7)
+        self.writeVInt(-1)
+        self.writeVInt(1)
         self.writeVInt(1)
         self.writeVInt(0)
         self.writeVInt(72292)
         self.writeVInt(10) 
-        self.writeDataReference(15, 21) # map id
+        self.writeDataReference(15, 636) # map id
         self.writeVInt(-1)
         self.writeVInt(2)
         self.writeString("")
@@ -258,6 +261,7 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeBoolean(False)
         self.writeBoolean(False)
         self.writeBoolean(False)
+        self.writeBoolean(False)
         self.writeVInt(-1)
         self.writeBoolean(False)
         self.writeBoolean(False)
@@ -265,6 +269,7 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeVInt(0) 
         self.writeVInt(0) 
         self.writeVInt(0) 
+        self.writeBoolean(False) 
         self.writeBoolean(False) 
 
         self.writeVInt(0)
@@ -276,7 +281,7 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeVInt(0) 
 
         self.writeVInt(1)
-        self.writeVInt(41000086) # theme
+        self.writeVInt(41000098) # theme
         self.writeVInt(1)
 
         self.writeVInt(0) 
@@ -332,6 +337,7 @@ class OwnHomeDataMessage(PiranhaMessage):
             self.writeDataReference(80, i)
             self.writeVInt(-1)
             self.writeVInt(0)
+
         self.writeVInt(0)
         self.writeVInt(0)
         self.writeInt(0)
@@ -340,6 +346,13 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeVInt(86400*24)
         self.writeVInt(0)
         self.writeVInt(0)
+        self.writeVInt(0)
+        self.writeVInt(0)
+        self.writeVInt(0)
+        self.writeVInt(0)
+        self.writeVInt(0)
+
+        self.writeBoolean(False)
 
         self.writeBoolean(False)
 
@@ -354,7 +367,7 @@ class OwnHomeDataMessage(PiranhaMessage):
 
         self.writeVInt(17)
         unlocked_brawler = [i['CardID'] for x,i in player.OwnedBrawlers.items()]
-        self.writeVInt(len(unlocked_brawler) + 2)
+        self.writeVInt(len(unlocked_brawler) + 3)
         for x in unlocked_brawler:
             self.writeDataReference(23, x)
             self.writeVInt(-1)
@@ -363,6 +376,10 @@ class OwnHomeDataMessage(PiranhaMessage):
         self.writeDataReference(5, 8)
         self.writeVInt(-1)
         self.writeVInt(player.Coins)
+
+        self.writeDataReference(5, 21)
+        self.writeVInt(-1)
+        self.writeVInt(149100)
 
         self.writeDataReference(5, 23)
         self.writeVInt(-1)

@@ -3,7 +3,7 @@ from Heart.Messaging import Messaging
 from Heart.Packets.PiranhaMessage import PiranhaMessage
 
 
-class SinglePlayerMatchRequestMessage(PiranhaMessage):
+class GoHomeMessage(PiranhaMessage):
     def __init__(self, messageData):
         super().__init__(messageData)
         self.messageVersion = 0
@@ -13,14 +13,15 @@ class SinglePlayerMatchRequestMessage(PiranhaMessage):
 
     def decode(self):
         fields = {}
+        self.readBoolean()
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         fields["Socket"] = calling_instance.client
-        Messaging.sendMessage(23456, fields, cryptoInit, calling_instance.player)
+        Messaging.sendMessage(24101, fields, calling_instance.player)
 
     def getMessageType(self):
-        return 14118
+        return 17750
 
     def getMessageVersion(self):
         return self.messageVersion

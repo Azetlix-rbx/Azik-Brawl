@@ -22,7 +22,7 @@ class PurchaseOfferCommand(LogicCommand):
         LogicCommand.parseFields(fields)
         return fields
 
-    def execute(self, calling_instance, fields, cryptoInit):
+    def execute(self, calling_instance, fields):
         if fields["OfferIndex"] == 0:
             pass
 

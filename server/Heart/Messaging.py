@@ -12,14 +12,13 @@ class Messaging:
         headerData.append(int.from_bytes(headerBytes[2:5], 'big', signed=True))
         return headerData
 
-    def sendMessage(messageType, fields, cryptoInit,  player=None):
+    def sendMessage(messageType, fields,  player=None):
         from Heart.Logic.LogicLaserMessageFactory import LogicLaserMessageFactory
         message = LogicLaserMessageFactory.createMessageByType(messageType, b'')
         if player is not None:
             message.encode(fields, player)
         else:
             message.encode(fields)
-        message.messagePayload = cryptoInit.encryptServer(message.getMessageType(), message.messagePayload)
         Messaging.writeHeader(message, len(message.messagePayload))
         message.messageBuffer += message.messagePayload
         try:
@@ -28,7 +27,7 @@ class Messaging:
             print(traceback.format_exc())
 
 class MessageManager:
-    def receiveMessage(self, messageType, messagePayload, cryptoInit):
+    def receiveMessage(self, messageType, messagePayload):
         from Heart.Logic.LogicLaserMessageFactory import LogicLaserMessageFactory
         message = LogicLaserMessageFactory.createMessageByType(messageType, messagePayload)
         if message is not None:
@@ -37,9 +36,9 @@ class MessageManager:
                     message.encode()
                 else:
                     message.fields = message.decode()
-                    message.execute(self, message.fields, cryptoInit)
+                    message.execute(self, message.fields)
 
             except Exception:
                 print(traceback.format_exc())
         if messageType > 10100:
-            Messaging.sendMessage(23457, {"Socket": self.client}, cryptoInit, self.player)
+            Messaging.sendMessage(23457, {"Socket": self.client}, self.player)

@@ -30,16 +30,16 @@ class EndClientTurnMessage(PiranhaMessage):
                     fields["Commands"][i]["Instance"] = command
         return fields
 
-    def execute(message, calling_instance, fields, cryptoInit):
+    def execute(message, calling_instance, fields):
         fields["Socket"] = calling_instance.client
         for command in fields["Commands"]:
             if "Instance" not in command.keys():
                 return
 
             if hasattr(command["Instance"], 'execute'):
-                command["Instance"].execute(calling_instance, command["Fields"], cryptoInit)
+                command["Instance"].execute(calling_instance, command["Fields"])
             if command["ID"] == 519:
-                Messaging.sendMessage(24104, {"Socket": calling_instance.client, "ServerChecksum": 0, "ClientChecksum": 0, "Tick": 0}, cryptoInit)
+                Messaging.sendMessage(24104, {"Socket": calling_instance.client, "ServerChecksum": 0, "ClientChecksum": 0, "Tick": 0})
 
     def getMessageType(self):
         return 14102
