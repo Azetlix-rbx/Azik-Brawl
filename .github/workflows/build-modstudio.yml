@@ -158,7 +158,7 @@ jobs:
               private fun select(i: Int, fire: Boolean) {
                   if (skins.isEmpty()) return
                   cur = i; val s = skins[i]
-                  view.tint = s.second; view.alpha = s.third; view.invalidate()
+                  view.tint = s.second; view.skinAlpha = s.third; view.invalidate()
                   if (fire) view.fire()
               }
 
@@ -211,7 +211,7 @@ jobs:
               private var minY = 0f; private var maxY = 1f; private var cx = 0f; private var cz = 0f
 
               var tint = Color.GRAY
-              var alpha = 1f
+              var skinAlpha = 1f
               var autoRotate = true
               private var yaw = 0.6f
               private val pitch = -0.28f
@@ -324,7 +324,7 @@ jobs:
                       items.add(Item(f, mz, k))
                   }
                   items.sortBy { it.z }
-                  val a255 = (alpha * 255).toInt()
+                  val a255 = (skinAlpha * 255).toInt()
                   for (it in items) {
                       val path = Path()
                       for ((j, i) in it.f.idx.withIndex()) {
@@ -461,7 +461,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
-      - run: gradle assembleDebug --no-daemon
+      - run: gradle assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: modstudio-apk
