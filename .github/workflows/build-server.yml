@@ -52,7 +52,7 @@ jobs:
                       <category android:name="android.intent.category.LAUNCHER" />
                   </intent>
               </queries>
-              <application android:label="BS Server" android:theme="@android:style/Theme.DeviceDefault">
+              <application android:label="Azik Brawl" android:icon="@drawable/ic_launcher" android:theme="@android:style/Theme.DeviceDefault">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -72,68 +72,111 @@ jobs:
           package com.example.bsserver
 
           import android.app.Activity
+          import android.app.AlertDialog
           import android.content.Intent
+          import android.content.SharedPreferences
           import android.graphics.Color
           import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.os.Build
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
           import android.os.Process
+          import android.view.Gravity
           import android.view.View
           import android.widget.*
 
           class MainActivity : Activity() {
               private lateinit var logView: TextView
               private lateinit var scroll: ScrollView
-              private lateinit var pkg: EditText
+              private lateinit var status: TextView
+              private lateinit var gameLabel: TextView
+              private lateinit var prefs: SharedPreferences
               private val h = Handler(Looper.getMainLooper())
+
               private val tick = object : Runnable {
                   override fun run() {
                       val t = ServerLog.text()
                       if (t != logView.text.toString()) { logView.text = t; scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+                      when {
+                          ServerLog.ready -> { status.text = "● Сервер работает  127.0.0.1:9339"; status.setTextColor(Color.parseColor("#3DDC84")) }
+                          ServerLog.running -> { status.text = "● Запуск сервера..."; status.setTextColor(Color.parseColor("#FFC700")) }
+                          else -> { status.text = "● Сервер выключен"; status.setTextColor(Color.parseColor("#FF5252")) }
+                      }
                       h.postDelayed(this, 500)
                   }
               }
 
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
-                  val prefs = getSharedPreferences("p", MODE_PRIVATE)
-                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 64, 32, 32); setBackgroundColor(Color.BLACK) }
+                  prefs = getSharedPreferences("p", MODE_PRIVATE)
+                  window.statusBarColor = Color.parseColor("#0B0E14")
+                  window.navigationBarColor = Color.parseColor("#0B0E14")
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#0B0E14"))
+                      setPadding(dp(16), dp(48), dp(16), dp(16))
+                  }
                   root.addView(TextView(this).apply {
-                      text = "В клиенте игры укажи адрес 127.0.0.1, порт 9339.\nНиже впиши имя пакета игры (Настройки → Приложения → игра → О приложении)."
-                      textSize = 13f; setTextColor(Color.LTGRAY)
+                      text = "AZIK BRAWL"; textSize = 30f; setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#FFC700")); gravity = Gravity.CENTER
                   })
-                  pkg = EditText(this).apply { hint = "com.supercell.brawlstars"; setText(prefs.getString("pkg", "")); setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY) }
-                  root.addView(pkg)
+                  status = TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(12)) }
+                  root.addView(status)
+
+                  val play = Button(this).apply {
+                      text = "ИГРАТЬ"; textSize = 24f; setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#0B0E14"))
+                      background = GradientDrawable().apply { setColor(Color.parseColor("#FFC700")); cornerRadius = dp(16).toFloat() }
+                      setOnClickListener { onPlay() }
+                  }
+                  root.addView(play, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(76)))
+
+                  gameLabel = TextView(this).apply { textSize = 13f; setTextColor(Color.parseColor("#9AA4B2")); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4)) }
+                  root.addView(gameLabel)
+
                   val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  row.addView(Button(this).apply { text = "Запустить всё"; setOnClickListener { startAll(prefs) } },
-                      LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                  row.addView(Button(this).apply { text = "Игра"; setOnClickListener { launchGame(prefs) } },
+                  row.addView(Button(this).apply { text = "Выбрать игру"; setOnClickListener { pickGame() } },
                       LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                   row.addView(Button(this).apply { text = "Стоп"; setOnClickListener { stopAll() } },
                       LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                   root.addView(row)
-                  logView = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextColor(0xFF33FF33.toInt()); setTextIsSelectable(true) }
-                  scroll = ScrollView(this).apply { addView(logView) }
-                  root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+                  logView = TextView(this).apply {
+                      typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true)
+                      setTextColor(Color.parseColor("#3DDC84")); setPadding(dp(10), dp(10), dp(10), dp(10))
+                  }
+                  scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#05070A")); addView(logView) }
+                  root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) })
                   setContentView(root)
-                  if (!ServerLog.running) startServer()   // сервер стартует сам при открытии
+
+                  refreshGameLabel()
+                  if (!ServerLog.running) startServer()      // сервер стартует сам при открытии
               }
 
               override fun onResume() { super.onResume(); h.post(tick) }
               override fun onPause() { super.onPause(); h.removeCallbacks(tick) }
 
+              private fun refreshGameLabel() {
+                  val p = prefs.getString("pkg", "") ?: ""
+                  gameLabel.text = if (p.isEmpty()) "Игра не выбрана: нажми «Выбрать игру»" else "Игра: $p"
+              }
+
               private fun startServer() { startForegroundService(Intent(this, ServerService::class.java)) }
 
-              private fun startAll(prefs: android.content.SharedPreferences) {
-                  prefs.edit().putString("pkg", pkg.text.toString().trim()).apply()
-                  startServer()
+              private fun onPlay() {
+                  val p = prefs.getString("pkg", "") ?: ""
+                  if (p.isEmpty()) { pickGame(); return }
+                  if (!ServerLog.running) startServer()
                   var tries = 0
                   val w = object : Runnable {
                       override fun run() {
-                          if (ServerLog.ready) launchGame(prefs)
+                          if (ServerLog.ready) launchGame(p)
                           else if (++tries < 60) h.postDelayed(this, 300)
                           else Toast.makeText(this@MainActivity, "Сервер не поднялся, смотри лог", Toast.LENGTH_LONG).show()
                       }
@@ -141,12 +184,22 @@ jobs:
                   h.post(w)
               }
 
-              private fun launchGame(prefs: android.content.SharedPreferences) {
-                  val p = pkg.text.toString().trim()
-                  prefs.edit().putString("pkg", p).apply()
-                  if (p.isEmpty()) { Toast.makeText(this, "Впиши имя пакета игры", Toast.LENGTH_LONG).show(); return }
+              private fun launchGame(p: String) {
                   val i = packageManager.getLaunchIntentForPackage(p)
                   if (i == null) Toast.makeText(this, "Игра не найдена: $p", Toast.LENGTH_LONG).show() else startActivity(i)
+              }
+
+              private fun pickGame() {
+                  val pm = packageManager
+                  val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val apps = pm.queryIntentActivities(q, 0)
+                      .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+                      .filter { it.second != packageName }
+                      .sortedBy { it.first.lowercase() }
+                  AlertDialog.Builder(this).setTitle("Выбери игру")
+                      .setItems(apps.map { it.first + "\n" + it.second }.toTypedArray()) { _, i ->
+                          prefs.edit().putString("pkg", apps[i].second).apply(); refreshGameLabel()
+                      }.show()
               }
 
               private fun stopAll() {
@@ -251,6 +304,14 @@ jobs:
                   runpy.run_path(os.path.join(path, "Main.py"), run_name="__main__")
               except BaseException:
                   cb.accept(traceback.format_exc())
+          EOF_FILE
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#FFC700" android:pathData="M54,22 L64,44 L88,47 L70,63 L75,87 L54,75 L33,87 L38,63 L20,47 L44,44 Z" />
+          </vector>
           EOF_FILE
           cat > build.gradle.kts <<'EOF_FILE'
           plugins {
