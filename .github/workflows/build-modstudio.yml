@@ -1,0 +1,468 @@
+name: Build Mod Studio APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.modstudio"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.modstudio"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries>
+                  <package android:name="com.sandboxol.blockymods" />
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+              <application android:label="Mod Studio" android:icon="@drawable/ic_launcher"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/modstudio
+          cat > app/src/main/java/com/example/modstudio/MainActivity.kt <<'EOF_FILE'
+          package com.example.modstudio
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.widget.*
+          import org.json.JSONObject
+          import java.io.InputStream
+          import java.util.zip.ZipInputStream
+
+          class MainActivity : Activity() {
+              private lateinit var view: ModView
+              private lateinit var info: TextView
+              private lateinit var chips: LinearLayout
+              private lateinit var autoSwitch: Switch
+              private val h = Handler(Looper.getMainLooper())
+              private var skins = ArrayList<Triple<String, Int, Float>>()
+              private var cur = 0
+              private var interval = 5000L
+              private var autoOn = false
+              private val ticker = object : Runnable {
+                  override fun run() {
+                      if (autoOn && skins.isNotEmpty()) { select((cur + 1) % skins.size, true); h.postDelayed(this, interval) }
+                  }
+              }
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#0B0E14")); setPadding(dp(12), dp(40), dp(12), dp(12)) }
+                  root.addView(TextView(this).apply { text = "MOD STUDIO"; textSize = 24f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#FFC700")); gravity = Gravity.CENTER })
+                  view = ModView(this)
+                  root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
+                  chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  root.addView(HorizontalScrollView(this).apply { addView(chips) })
+                  autoSwitch = Switch(this).apply {
+                      text = "Авто-смена скинов"; setTextColor(Color.WHITE)
+                      setOnCheckedChangeListener { _, on ->
+                          autoOn = on; h.removeCallbacks(ticker)
+                          if (on) h.postDelayed(ticker, interval)
+                      }
+                  }
+                  root.addView(autoSwitch)
+                  info = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor("#9AA4B2")) }
+                  root.addView(info)
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  row.addView(Button(this).apply { text = "Открыть .bgmod"; setOnClickListener { openFile() } }, LinearLayout.LayoutParams(0, -2, 1f))
+                  row.addView(Button(this).apply { text = "Запустить игру"; setOnClickListener { launchGame() } }, LinearLayout.LayoutParams(0, -2, 1f))
+                  root.addView(row)
+                  setContentView(root)
+                  try { assets.open("SkinMod.bgmod").use { load(it) } } catch (e: Exception) { info.text = "Открой файл .bgmod" }
+              }
+
+              private fun readZip(i: InputStream): Map<String, ByteArray> {
+                  val m = HashMap<String, ByteArray>()
+                  ZipInputStream(i).use { z -> var e = z.nextEntry; while (e != null) { if (!e.isDirectory) m[e.name] = z.readBytes(); e = z.nextEntry } }
+                  return m
+              }
+
+              private fun load(i: InputStream) {
+                  val files = readZip(i)
+                  val j = JSONObject(String(files["mod.json"] ?: throw Exception("нет mod.json")))
+                  val modelPath = j.optString("model", "models/model.obj")
+                  val obj = String(files[modelPath] ?: throw Exception("нет модели"))
+                  val mtl = String(files[modelPath.removeSuffix(".obj") + ".mtl"] ?: files["models/model.mtl"] ?: ByteArray(0))
+                  view.loadModel(obj, mtl)
+                  skins.clear(); chips.removeAllViews()
+                  val sj = j.optJSONObject("skins")
+                  val names = sj?.keys()?.asSequence()?.toList() ?: emptyList()
+                  for (n in names) {
+                      val s = sj!!.getJSONObject(n)
+                      skins.add(Triple(n, Color.parseColor(s.optString("tint", "#888888")), s.optDouble("alpha", 1.0).toFloat()))
+                  }
+                  for ((idx, s) in skins.withIndex()) {
+                      chips.addView(Button(this).apply {
+                          text = s.first; setTextColor(if (Color.red(s.second) + Color.green(s.second) > 330) Color.BLACK else Color.WHITE)
+                          background = GradientDrawable().apply { setColor(s.second); cornerRadius = dp(10).toFloat() }
+                          setOnClickListener { select(idx, false) }
+                      }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+                  }
+                  val ac = j.optJSONObject("auto_change")
+                  interval = (ac?.optInt("interval_seconds", 5) ?: 5) * 1000L
+                  val def = j.optString("default_skin", "")
+                  select(skins.indexOfFirst { it.first == def }.coerceAtLeast(0), false)
+                  info.text = "${j.optString("name")} v${j.optString("version")}  |  автор: ${j.optString("author")}  |  тип: ${j.optString("type")}\n" +
+                      (if (j.optBoolean("client_only")) "Только клиент. " else "") + (if (!j.optBoolean("gameplay_changes", true)) "Геймплей не меняется. " else "") +
+                      "Игра: ${j.optString("game")}. Это предпросмотр мода: установка в игру зависит от самой игры."
+                  autoSwitch.isChecked = false
+                  if (ac?.optBoolean("enabled", false) == true) autoSwitch.isChecked = true
+              }
+
+              private fun select(i: Int, fire: Boolean) {
+                  if (skins.isEmpty()) return
+                  cur = i; val s = skins[i]
+                  view.tint = s.second; view.alpha = s.third; view.invalidate()
+                  if (fire) view.fire()
+              }
+
+              private fun openFile() {
+                  startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 7)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(r: Int, c: Int, d: Intent?) {
+                  super.onActivityResult(r, c, d)
+                  val u: Uri = d?.data ?: return
+                  if (r == 7 && c == RESULT_OK) try { contentResolver.openInputStream(u)!!.use { load(it) } } catch (e: Exception) {
+                      Toast.makeText(this, "Не получилось открыть мод: " + e.message, Toast.LENGTH_LONG).show()
+                  }
+              }
+
+              private fun launchGame() {
+                  val i = packageManager.getLaunchIntentForPackage("com.sandboxol.blockymods")
+                  if (i != null) { startActivity(i); return }
+                  val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val apps = packageManager.queryIntentActivities(q, 0).map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+                      .filter { it.second != packageName }.sortedBy { it.first.lowercase() }
+                  AlertDialog.Builder(this).setTitle("Blockman GO не найден. Выбери игру")
+                      .setItems(apps.map { it.first + "\n" + it.second }.toTypedArray()) { _, k ->
+                          packageManager.getLaunchIntentForPackage(apps[k].second)?.let { startActivity(it) }
+                      }.show()
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/modstudio
+          cat > app/src/main/java/com/example/modstudio/ModView.kt <<'EOF_FILE'
+          package com.example.modstudio
+
+          import android.content.Context
+          import android.graphics.*
+          import android.os.SystemClock
+          import android.view.MotionEvent
+          import android.view.View
+          import kotlin.math.*
+          import kotlin.random.Random
+
+          class ModView(ctx: Context) : View(ctx) {
+              private class Face(val idx: IntArray, val mat: String, val obj: Int)
+              private class P(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val color: Int)
+
+              private var verts = FloatArray(0)
+              private var faces = ArrayList<Face>()
+              private var objCenters = HashMap<Int, FloatArray>()
+              private var kd = HashMap<String, Int>()
+              private var minY = 0f; private var maxY = 1f; private var cx = 0f; private var cz = 0f
+
+              var tint = Color.GRAY
+              var alpha = 1f
+              var autoRotate = true
+              private var yaw = 0.6f
+              private val pitch = -0.28f
+              private var last = SystemClock.uptimeMillis()
+              private var dragX = 0f
+              private var dragging = false
+              private val particles = ArrayList<P>()
+              private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+              private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(90, 0, 0, 0) }
+              private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              fun loadModel(obj: String, mtl: String) {
+                  kd.clear()
+                  var cur = ""
+                  for (l in mtl.lines()) {
+                      val p = l.trim().split(Regex("\\s+"))
+                      if (p[0] == "newmtl" && p.size > 1) cur = p[1]
+                      if (p[0] == "Kd" && p.size > 3) kd[cur] = Color.rgb((p[1].toFloat() * 255).toInt(), (p[2].toFloat() * 255).toInt(), (p[3].toFloat() * 255).toInt())
+                  }
+                  val vs = ArrayList<Float>(); val fs = ArrayList<Face>()
+                  var mat = ""; var o = 0
+                  for (l in obj.lines()) {
+                      val p = l.trim().split(Regex("\\s+"))
+                      when (p[0]) {
+                          "o" -> o++
+                          "usemtl" -> mat = p.getOrElse(1) { "" }
+                          "v" -> { vs.add(p[1].toFloat()); vs.add(p[2].toFloat()); vs.add(p[3].toFloat()) }
+                          "f" -> fs.add(Face(IntArray(p.size - 1) { p[it + 1].split("/")[0].toInt() - 1 }, mat, o))
+                      }
+                  }
+                  verts = vs.toFloatArray(); faces = fs
+                  val n = verts.size / 3
+                  minY = Float.MAX_VALUE; maxY = -Float.MAX_VALUE; var sx = 0f; var sz = 0f
+                  for (i in 0 until n) { minY = min(minY, verts[i * 3 + 1]); maxY = max(maxY, verts[i * 3 + 1]); sx += verts[i * 3]; sz += verts[i * 3 + 2] }
+                  cx = sx / n; cz = sz / n
+                  objCenters.clear()
+                  val acc = HashMap<Int, FloatArray>(); val cnt = HashMap<Int, Int>()
+                  for (f in faces) for (i in f.idx) {
+                      val a = acc.getOrPut(f.obj) { FloatArray(3) }
+                      a[0] += verts[i * 3]; a[1] += verts[i * 3 + 1]; a[2] += verts[i * 3 + 2]
+                      cnt[f.obj] = (cnt[f.obj] ?: 0) + 1
+                  }
+                  for ((k, a) in acc) { val c = cnt[k]!!; objCenters[k] = floatArrayOf(a[0] / c, a[1] / c, a[2] / c) }
+                  invalidate()
+              }
+
+              fun fire() {
+                  val w = width.toFloat(); val h = height.toFloat()
+                  val hues = listOf(tint, Color.YELLOW, Color.CYAN, Color.MAGENTA, Color.WHITE)
+                  repeat(48) {
+                      val a = Random.nextFloat() * (2 * PI.toFloat())
+                      val s = 180f + Random.nextFloat() * 420f
+                      particles.add(P(w / 2, h * 0.32f, cos(a) * s, sin(a) * s - 120f, 0.9f + Random.nextFloat() * 0.6f, hues.random()))
+                  }
+                  invalidate()
+              }
+
+              private fun shade(c: Int, k: Float): Int = Color.rgb(
+                  (Color.red(c) * k).toInt().coerceIn(0, 255), (Color.green(c) * k).toInt().coerceIn(0, 255), (Color.blue(c) * k).toInt().coerceIn(0, 255))
+
+              private fun matColor(m: String): Int = when (m) {
+                  "shirt" -> tint
+                  "pants" -> shade(tint, 0.55f)
+                  "skin" -> ColorUtils.blend(kd["skin"] ?: Color.LTGRAY, tint, 0.3f)
+                  else -> kd[m] ?: Color.GRAY
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  when (e.action) {
+                      MotionEvent.ACTION_DOWN -> { dragging = true; dragX = e.x }
+                      MotionEvent.ACTION_MOVE -> { yaw += (e.x - dragX) * 0.012f; dragX = e.x; invalidate() }
+                      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+                  }
+                  return true
+              }
+
+              override fun onDraw(c: Canvas) {
+                  val now = SystemClock.uptimeMillis(); val dt = (now - last) / 1000f; last = now
+                  if (autoRotate && !dragging) yaw += dt * 0.8f
+                  c.drawColor(Color.parseColor("#05070A"))
+                  if (verts.isEmpty()) return
+                  val w = width.toFloat(); val h = height.toFloat()
+                  val cy = (minY + maxY) / 2; val sc = h * 0.78f / max(0.01f, maxY - minY)
+                  val cyaw = cos(yaw); val syaw = sin(yaw); val cp = cos(pitch); val sp = sin(pitch)
+                  fun tr(x: Float, y: Float, z: Float): FloatArray {
+                      val x0 = x - cx; val y0 = y - cy; val z0 = z - cz
+                      val xr = x0 * cyaw + z0 * syaw; val zr = -x0 * syaw + z0 * cyaw
+                      return floatArrayOf(xr, y0 * cp - zr * sp, y0 * sp + zr * cp)
+                  }
+                  val tv = Array(verts.size / 3) { tr(verts[it * 3], verts[it * 3 + 1], verts[it * 3 + 2]) }
+                  val oc = HashMap<Int, FloatArray>()
+                  for ((k, v) in objCenters) oc[k] = tr(v[0], v[1], v[2])
+                  class Item(val f: Face, val z: Float, val k: Float)
+                  val items = ArrayList<Item>()
+                  val lx = -0.4f; val ly = 0.6f; val lz = 0.7f; val ll = sqrt(lx * lx + ly * ly + lz * lz)
+                  for (f in faces) {
+                      if (f.idx.size < 3) continue
+                      val a = tv[f.idx[0]]; val b = tv[f.idx[1]]; val d = tv[f.idx[2]]
+                      var nx = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1])
+                      var ny = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2])
+                      var nz = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])
+                      var mx = 0f; var my = 0f; var mz = 0f
+                      for (i in f.idx) { mx += tv[i][0]; my += tv[i][1]; mz += tv[i][2] }
+                      mx /= f.idx.size; my /= f.idx.size; mz /= f.idx.size
+                      val o = oc[f.obj] ?: floatArrayOf(0f, 0f, 0f)
+                      if (nx * (mx - o[0]) + ny * (my - o[1]) + nz * (mz - o[2]) < 0) { nx = -nx; ny = -ny; nz = -nz }
+                      if (nz <= 0) continue
+                      val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
+                      val k = 0.45f + 0.55f * max(0f, (nx * lx + ny * ly + nz * lz) / (len * ll))
+                      items.add(Item(f, mz, k))
+                  }
+                  items.sortBy { it.z }
+                  val a255 = (alpha * 255).toInt()
+                  for (it in items) {
+                      val path = Path()
+                      for ((j, i) in it.f.idx.withIndex()) {
+                          val v = tv[i]; val sx = w / 2 + v[0] * sc; val sy = h * 0.55f - v[1] * sc
+                          if (j == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                      }
+                      path.close()
+                      fill.color = shade(matColor(it.f.mat), it.k); fill.alpha = a255
+                      c.drawPath(path, fill); c.drawPath(path, line)
+                  }
+                  if (particles.isNotEmpty()) {
+                      val it2 = particles.iterator()
+                      while (it2.hasNext()) {
+                          val p = it2.next()
+                          p.life -= dt; if (p.life <= 0) { it2.remove(); continue }
+                          p.vy += 420f * dt; p.x += p.vx * dt; p.y += p.vy * dt
+                          dot.color = p.color; dot.alpha = (min(1f, p.life) * 255).toInt()
+                          c.drawCircle(p.x, p.y, 7f, dot)
+                      }
+                  }
+                  if (particles.isNotEmpty() || (autoRotate && !dragging)) postInvalidateOnAnimation()
+              }
+          }
+
+          object ColorUtils {
+              fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
+                  (Color.red(a) * (1 - t) + Color.red(b) * t).toInt(),
+                  (Color.green(a) * (1 - t) + Color.green(b) * t).toInt(),
+                  (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt())
+          }
+          EOF_FILE
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#F5C79E" android:pathData="M42,20h24v24h-24z" />
+              <path android:fillColor="#3D8BFF" android:pathData="M38,46h32v26h-32z" />
+              <path android:fillColor="#262672" android:pathData="M40,72h12v20h-12z" />
+              <path android:fillColor="#262672" android:pathData="M56,72h12v20h-12z" />
+          </vector>
+          EOF_FILE
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_FILE
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "modstudio"
+          include(":app")
+          EOF_FILE
+          mkdir -p app/src/main/assets
+          base64 -d > app/src/main/assets/SkinMod.bgmod <<'EOF_B64'
+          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
+          AFBLBQYAAAAACwALAJIDAAA+DAAAAAA=
+          EOF_B64
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modstudio-apk
+          path: app/build/outputs/apk/debug/*.apk
