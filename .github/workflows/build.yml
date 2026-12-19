@@ -1,0 +1,450 @@
+name: Build BS Bot APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.bsbot"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.bsbot"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application android:label="@string/app_name" android:theme="@android:style/Theme.DeviceDefault">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".CaptureService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+                  <service android:name=".BotAccessibilityService" android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+                      <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsbot
+          cat > app/src/main/java/com/example/bsbot/BotAccessibilityService.kt <<'EOF_FILE'
+          package com.example.bsbot
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Intent
+          import android.view.accessibility.AccessibilityEvent
+
+          class BotAccessibilityService : AccessibilityService() {
+              companion object { @Volatile var instance: BotAccessibilityService? = null }
+              override fun onServiceConnected() { instance = this }
+              override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsbot
+          cat > app/src/main/java/com/example/bsbot/Brain.kt <<'EOF_FILE'
+          package com.example.bsbot
+
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
+          import android.os.SystemClock
+          import kotlin.math.abs
+          import kotlin.math.hypot
+
+          object Brain {
+              @Volatile var enabled = false
+
+              // ===== НАСТРОЙКИ: доли экрана (x, y). Подгони под свой телефон =====
+              private val JOY = 0.14f to 0.72f        // центр джойстика движения
+              private val ATTACK = 0.86f to 0.78f     // кнопка атаки
+              private val MENU_TAPS = listOf(         // нажимаются по кругу, когда бойца в бою нет
+                  0.86f to 0.90f,                      // «Играть»
+                  0.50f to 0.92f,                      // «Продолжить» / «Забрать»
+                  0.50f to 0.75f                       // награда
+              )
+              private const val BAR_TO_BODY = 60       // пикселей от полоски здоровья вниз до центра бойца
+              private const val NEAR = 250f            // ближе этого отступаем
+              private const val FAR = 450f             // дальше этого приближаемся
+              private const val SHOOT_RANGE = 750f     // стреляем, если враг ближе
+              // ===================================================================
+
+              private var busy = false
+              private var busySince = 0L
+              private var lastGreen = 0L
+              private var lastAttack = 0L
+              private var lastMenuTap = 0L
+              private var menuIdx = 0
+
+              fun onFrame(sw: Int, sh: Int, scale: Int, green: List<Box>, red: List<Box>): String {
+                  if (!enabled) return "авто выкл"
+                  val svc = BotAccessibilityService.instance ?: return "включи спец. возможности"
+                  val now = SystemClock.elapsedRealtime()
+                  if (green.isNotEmpty()) lastGreen = now
+                  if (busy && now - busySince > 500) busy = false
+                  if (busy) return "..."
+
+                  val inBattle = now - lastGreen < 2000
+                  if (!inBattle) {
+                      if (now - lastMenuTap < 1500) return "меню"
+                      lastMenuTap = now
+                      val (fx, fy) = MENU_TAPS[menuIdx++ % MENU_TAPS.size]
+                      send(svc, null, fx * sw, fy * sh, false, 0f, 0f, 0f, 0f)
+                      return "меню: тап"
+                  }
+                  if (green.isEmpty()) return "бой: не вижу себя"
+
+                  val me = green.maxByOrNull { (it.r - it.l) * (it.b - it.t) }!!
+                  val mx = (me.l + me.r) / 2f * scale
+                  val my = me.b * scale.toFloat() + BAR_TO_BODY
+                  val enemy = red.minByOrNull { hypot((it.l + it.r) / 2f * scale - mx, (it.t + it.b) / 2f * scale - my) }
+
+                  var dx: Float; var dy: Float; var shoot = false
+                  if (enemy == null) {                       // врагов нет: идём к центру экрана
+                      dx = sw / 2f - mx; dy = sh / 2f - my
+                  } else {
+                      val ex = (enemy.l + enemy.r) / 2f * scale
+                      val ey = (enemy.t + enemy.b) / 2f * scale
+                      val vx = ex - mx; val vy = ey - my
+                      val dist = hypot(vx, vy).coerceAtLeast(1f)
+                      val ux = vx / dist; val uy = vy / dist
+                      val approach = when { dist > FAR -> 1f; dist < NEAR -> -1f; else -> 0f }
+                      val side = if ((now / 700) % 2 == 0L) 1f else -1f   // «уклонение»: шаг в сторону
+                      dx = ux * approach + (-uy) * side * 0.8f
+                      dy = uy * approach + ux * side * 0.8f
+                      shoot = dist < SHOOT_RANGE && now - lastAttack > 350
+                  }
+                  val len = hypot(dx, dy)
+                  if (len < 1f) { dx = 0f; dy = 0f } else { dx /= len; dy /= len }
+                  if (shoot) lastAttack = now
+                  val rad = sh * 0.07f
+                  send(svc, Pair(JOY.first * sw, JOY.second * sh), ATTACK.first * sw, ATTACK.second * sh, shoot, dx, dy, rad, 0f)
+                  return if (enemy == null) "бой: ищу врага" else if (shoot) "бой: стреляю" else "бой: двигаюсь"
+              }
+
+              private fun send(svc: BotAccessibilityService, joy: Pair<Float, Float>?, ax: Float, ay: Float,
+                               attack: Boolean, dx: Float, dy: Float, rad: Float, unused: Float) {
+                  val b = GestureDescription.Builder()
+                  if (joy == null) {                                   // просто тап (меню)
+                      b.addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(ax, ay) }, 0, 50))
+                  } else {
+                      val tx = joy.first + dx * rad; val ty = joy.second + dy * rad
+                      val p = Path().apply { moveTo(joy.first, joy.second); lineTo(tx + if (abs(dx) + abs(dy) < 0.01f) 1f else 0f, ty) }
+                      b.addStroke(GestureDescription.StrokeDescription(p, 0, 160))
+                      if (attack) b.addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(ax, ay) }, 0, 60))
+                  }
+                  busy = true; busySince = SystemClock.elapsedRealtime()
+                  val ok = svc.dispatchGesture(b.build(), object : android.accessibilityservice.AccessibilityService.GestureResultCallback() {
+                      override fun onCompleted(g: GestureDescription?) { busy = false }
+                      override fun onCancelled(g: GestureDescription?) { busy = false }
+                  }, null)
+                  if (!ok) busy = false
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsbot
+          cat > app/src/main/java/com/example/bsbot/CaptureService.kt <<'EOF_FILE'
+          package com.example.bsbot
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.*
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.*
+          import android.view.View
+          import android.view.WindowManager
+
+          // Рамка найденного объекта в координатах уменьшенного кадра
+          data class Box(val l: Int, val t: Int, val r: Int, val b: Int)
+
+          class OverlayView(ctx: Context, private val scale: Int) : View(ctx) {
+              @Volatile var green: List<Box> = emptyList()   // свой боец (зелёная полоска)
+              @Volatile var red: List<Box> = emptyList()     // враги (красные полоски)
+              @Volatile var info = ""
+              private val pg = Paint().apply { color = Color.GREEN; style = Paint.Style.STROKE; strokeWidth = 4f }
+              private val pr = Paint().apply { color = Color.RED; style = Paint.Style.STROKE; strokeWidth = 4f }
+              private val pt = Paint().apply { color = Color.YELLOW; textSize = 40f }
+              override fun onDraw(c: Canvas) {
+                  for (b in green) c.drawRect((b.l * scale).toFloat(), (b.t * scale).toFloat(), (b.r * scale).toFloat(), (b.b * scale).toFloat(), pg)
+                  for (b in red) c.drawRect((b.l * scale).toFloat(), (b.t * scale).toFloat(), (b.r * scale).toFloat(), (b.b * scale).toFloat(), pr)
+                  c.drawText(info, 40f, 120f, pt)
+              }
+          }
+
+          class CaptureService : Service() {
+              private val SCALE = 4        // уменьшение кадра: быстрее обработка
+              private val CELL = 6         // размер ячейки поиска в пикселях уменьшенного кадра
+              private val MIN_PIX = 4      // сколько цветных пикселей нужно в ячейке
+
+              private var projection: MediaProjection? = null
+              private var reader: ImageReader? = null
+              private var vd: VirtualDisplay? = null
+              private var overlay: OverlayView? = null
+              private lateinit var wm: WindowManager
+              private val thread = HandlerThread("capture").apply { start() }
+              private var lastFrame = 0L
+              private var fps = 0
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  nm.createNotificationChannel(NotificationChannel("bot", "Bot", NotificationManager.IMPORTANCE_LOW))
+                  val n = Notification.Builder(this, "bot").setContentTitle("BS Bot работает")
+                      .setSmallIcon(android.R.drawable.ic_menu_view).build()
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  else startForeground(1, n)
+
+                  val code = intent?.getIntExtra("code", 0) ?: return START_NOT_STICKY
+                  val data = intent.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
+                  val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  projection = mpm.getMediaProjection(code, data)
+                  val handler = Handler(thread.looper)
+                  projection!!.registerCallback(object : MediaProjection.Callback() {
+                      override fun onStop() { stopSelf() }
+                  }, handler)
+
+                  val dm = resources.displayMetrics
+                  val w = dm.widthPixels / SCALE
+                  val h = dm.heightPixels / SCALE
+
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  overlay = OverlayView(this, SCALE)
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  wm.addView(overlay, lp)
+
+                  reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+                  vd = projection!!.createVirtualDisplay("cap", w, h, dm.densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, handler)
+
+                  reader!!.setOnImageAvailableListener({ r ->
+                      val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener  // только свежий кадр
+                      try {
+                          val t0 = System.nanoTime()
+                          val p = img.planes[0]
+                          val (g, rd) = detect(p.buffer, p.rowStride, w, h)
+                          val ms = (System.nanoTime() - t0) / 1_000_000
+                          val now = SystemClock.elapsedRealtime()
+                          if (lastFrame != 0L) fps = (1000 / maxOf(1, now - lastFrame)).toInt()
+                          lastFrame = now
+                          val mode = Brain.onFrame(w * SCALE, h * SCALE, SCALE, g, rd)
+                          overlay?.let { it.green = g; it.red = rd; it.info = "${ms} мс | ${fps} к/с | $mode"; it.postInvalidate() }
+                      } finally { img.close() }
+                  }, handler)
+                  return START_NOT_STICKY
+              }
+
+              // Ищем цветные полоски здоровья. Пороги цветов подкручиваются под игру.
+              private fun detect(buf: java.nio.ByteBuffer, rowStride: Int, w: Int, h: Int): Pair<List<Box>, List<Box>> {
+                  val cols = (w + CELL - 1) / CELL
+                  val rows = (h + CELL - 1) / CELL
+                  val gc = IntArray(cols * rows)
+                  val rc = IntArray(cols * rows)
+                  for (y in 0 until h step 2) {
+                      for (x in 0 until w step 2) {
+                          val i = y * rowStride + x * 4
+                          val r = buf.get(i).toInt() and 255
+                          val g = buf.get(i + 1).toInt() and 255
+                          val b = buf.get(i + 2).toInt() and 255
+                          val cell = (y / CELL) * cols + (x / CELL)
+                          if (g > 190 && r < 140 && b < 100) gc[cell]++
+                          else if (r > 200 && g < 80 && b < 80) rc[cell]++
+                      }
+                  }
+                  return Pair(cluster(gc, cols, rows), cluster(rc, cols, rows))
+              }
+
+              // Соседние ячейки объединяются в одну рамку
+              private fun cluster(counts: IntArray, cols: Int, rows: Int): List<Box> {
+                  val seen = BooleanArray(counts.size)
+                  val out = ArrayList<Box>()
+                  val stack = IntArray(counts.size)
+                  for (s in counts.indices) {
+                      if (seen[s] || counts[s] < MIN_PIX / 4 + 1) continue
+                      var sp = 0
+                      stack[sp++] = s; seen[s] = true
+                      var minX = cols; var minY = rows; var maxX = 0; var maxY = 0; var sum = 0
+                      while (sp > 0) {
+                          val c = stack[--sp]
+                          val cx = c % cols; val cy = c / cols
+                          sum += counts[c]
+                          if (cx < minX) minX = cx; if (cx > maxX) maxX = cx
+                          if (cy < minY) minY = cy; if (cy > maxY) maxY = cy
+                          for (dy in -1..1) for (dx in -1..1) {
+                              val nx = cx + dx; val ny = cy + dy
+                              if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue
+                              val ni = ny * cols + nx
+                              if (!seen[ni] && counts[ni] >= MIN_PIX / 4 + 1) { seen[ni] = true; stack[sp++] = ni }
+                          }
+                      }
+                      if (sum >= MIN_PIX) out.add(Box(minX * CELL, minY * CELL, (maxX + 1) * CELL, (maxY + 1) * CELL))
+                  }
+                  return out
+              }
+
+              override fun onDestroy() {
+                  vd?.release(); reader?.close(); projection?.stop()
+                  overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  thread.quitSafely()
+                  super.onDestroy()
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/bsbot
+          cat > app/src/main/java/com/example/bsbot/MainActivity.kt <<'EOF_FILE'
+          package com.example.bsbot
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+              private val REQ = 42
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
+                  root.addView(TextView(this).apply {
+                      text = "BS Bot, этап 1\n1) Разреши показ поверх других окон\n2) Нажми Старт и разреши захват экрана\n3) Открой игру: увидишь рамки и миллисекунды"
+                      textSize = 16f
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Разрешить поверх окон"
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Старт"
+                      setOnClickListener {
+                          if (!Settings.canDrawOverlays(this@MainActivity)) {
+                              Toast.makeText(this@MainActivity, "Сначала разреши поверх окон", Toast.LENGTH_LONG).show()
+                          } else {
+                              val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                              startActivityForResult(mpm.createScreenCaptureIntent(), REQ)
+                          }
+                      }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Стоп"
+                      setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)) }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Включить спец. возможности (для нажатий)"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  })
+                  root.addView(Button(this).apply {
+                      text = "Авто-игра: ВЫКЛ"
+                      setOnClickListener {
+                          Brain.enabled = !Brain.enabled
+                          text = if (Brain.enabled) "Авто-игра: ВКЛ" else "Авто-игра: ВЫКЛ"
+                      }
+                  })
+                  setContentView(root)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == REQ && resultCode == RESULT_OK && data != null) {
+                      val i = Intent(this, CaptureService::class.java).putExtra("code", resultCode).putExtra("data", data)
+                      startForegroundService(i)
+                  }
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml <<'EOF_FILE'
+          <resources>
+              <string name="app_name">BS Bot</string>
+              <string name="a11y_desc">Нужна, чтобы бот нажимал на экран вместо тебя</string>
+          </resources>
+          EOF_FILE
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/accessibility_config.xml <<'EOF_FILE'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:description="@string/a11y_desc" />
+          EOF_FILE
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_FILE
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "bsbot"
+          include(":app")
+          EOF_FILE
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bsbot-apk
+          path: app/build/outputs/apk/debug/*.apk
