@@ -1,0 +1,220 @@
+name: Build 4Windows APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project files
+        run: |
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.quadwin"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.quadwin"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+              <application android:label="4 Окна" android:icon="@drawable/ic_launcher"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/quadwin
+          cat > app/src/main/java/com/example/quadwin/MainActivity.kt <<'EOF_FILE'
+          package com.example.quadwin
+
+          import android.app.Activity
+          import android.app.ActivityOptions
+          import android.app.AlertDialog
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.content.pm.LauncherApps
+          import android.graphics.Color
+          import android.graphics.Rect
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.Process
+          import android.os.UserHandle
+          import android.os.UserManager
+          import android.provider.Settings
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              data class Entry(val label: String, val comp: ComponentName, val user: UserHandle)
+
+              private lateinit var prefs: SharedPreferences
+              private lateinit var um: UserManager
+              private lateinit var la: LauncherApps
+              private val btns = arrayOfNulls<Button>(4)
+              private val h = Handler(Looper.getMainLooper())
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  prefs = getSharedPreferences("w", Context.MODE_PRIVATE)
+                  um = getSystemService(Context.USER_SERVICE) as UserManager
+                  la = getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+                  val pad = (16 * resources.displayMetrics.density).toInt()
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad * 3, pad, pad); setBackgroundColor(Color.parseColor("#0B0E14")) }
+                  root.addView(TextView(this).apply {
+                      text = "4 ОКНА"; textSize = 28f; setTextColor(Color.parseColor("#FFC700"))
+                  })
+                  root.addView(TextView(this).apply {
+                      text = "Выбери приложение для каждого окна. Для разных аккаунтов выбирай копии (клоны) приложения, они видны в списке с пометкой профиля."
+                      textSize = 13f; setTextColor(Color.parseColor("#9AA4B2")); setPadding(0, pad / 2, 0, pad / 2)
+                  })
+                  for (i in 0..3) {
+                      val btn = Button(this).apply { setOnClickListener { pick(i) } }
+                      btns[i] = btn; root.addView(btn)
+                  }
+                  root.addView(Button(this).apply { text = "ЗАПУСТИТЬ ВСЕ 4"; textSize = 18f; setOnClickListener { launchAll() } })
+                  root.addView(Button(this).apply {
+                      text = "Настройки разработчика (свободные окна)"
+                      setOnClickListener {
+                          try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                          catch (e: Exception) { Toast.makeText(this@MainActivity, "Включи режим разработчика в «О телефоне»", Toast.LENGTH_LONG).show() }
+                      }
+                  })
+                  root.addView(TextView(this).apply {
+                      text = "Если окна сразу закрываются или открываются на весь экран, в настройках разработчика включи «Свободные окна» (freeform) и «Принудительное изменение размера окон», затем перезагрузи телефон."
+                      textSize = 12f; setTextColor(Color.parseColor("#9AA4B2")); setPadding(0, pad / 2, 0, 0)
+                  })
+                  setContentView(ScrollView(this).apply { addView(root); setBackgroundColor(Color.parseColor("#0B0E14")) })
+                  refresh()
+              }
+
+              private fun load(i: Int): Entry? {
+                  val s = prefs.getString("s$i", null) ?: return null
+                  val p = s.split("|"); if (p.size < 2) return null
+                  val comp = ComponentName.unflattenFromString(p[0]) ?: return null
+                  val user = um.getUserForSerialNumber(p[1].toLongOrNull() ?: return null) ?: return null
+                  val label = la.getActivityList(comp.packageName, user).firstOrNull()?.label?.toString() ?: comp.packageName
+                  return Entry(label, comp, user)
+              }
+
+              private fun refresh() {
+                  for (i in 0..3) {
+                      val e = try { load(i) } catch (ex: Exception) { null }
+                      val tag = if (e != null && e.user != Process.myUserHandle()) " (копия)" else ""
+                      btns[i]?.text = "Окно ${i + 1}: " + (if (e == null) "не выбрано" else e.label + tag)
+                  }
+              }
+
+              private fun pick(slot: Int) {
+                  val list = ArrayList<Entry>()
+                  for (u in um.userProfiles) {
+                      val isMine = u == Process.myUserHandle()
+                      for (a in la.getActivityList(null, u)) {
+                          if (a.componentName.packageName == packageName) continue
+                          list.add(Entry(a.label.toString() + if (isMine) "" else " (копия)", a.componentName, u))
+                      }
+                  }
+                  list.sortBy { it.label.lowercase() }
+                  AlertDialog.Builder(this).setTitle("Окно ${slot + 1}")
+                      .setItems(list.map { it.label + "\n" + it.comp.packageName }.toTypedArray()) { _, i ->
+                          val e = list[i]
+                          prefs.edit().putString("s$slot", e.comp.flattenToString() + "|" + um.getSerialNumberForUser(e.user)).apply()
+                          refresh()
+                      }.show()
+              }
+
+              private fun launchAll() {
+                  val dm = resources.displayMetrics
+                  val w = dm.widthPixels; val hgt = dm.heightPixels
+                  var delay = 0L
+                  var count = 0
+                  for (i in 0..3) {
+                      val e = try { load(i) } catch (ex: Exception) { null } ?: continue
+                      val r = Rect((i % 2) * w / 2, (i / 2) * hgt / 2, (i % 2 + 1) * w / 2, (i / 2 + 1) * hgt / 2)
+                      h.postDelayed({ open(e, r) }, delay)
+                      delay += 1000; count++
+                  }
+                  if (count == 0) Toast.makeText(this, "Сначала выбери приложения", Toast.LENGTH_LONG).show()
+              }
+
+              private fun open(e: Entry, r: Rect) {
+                  val opts = ActivityOptions.makeBasic().setLaunchBounds(r).toBundle()
+                  try {
+                      if (e.user == Process.myUserHandle()) {
+                          val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(e.comp)
+                              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
+                          startActivity(i, opts)
+                      } else {
+                          la.startMainActivity(e.comp, e.user, r, opts)
+                      }
+                  } catch (ex: Exception) {
+                      Toast.makeText(this, "Не открылось: " + e.label, Toast.LENGTH_LONG).show()
+                  }
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#0B0E14" android:pathData="M0,0h108v108h-108z" />
+              <path android:fillColor="#FFC700" android:pathData="M22,22h30v30h-30z" />
+              <path android:fillColor="#3DDC84" android:pathData="M56,22h30v30h-30z" />
+              <path android:fillColor="#4DA3FF" android:pathData="M22,56h30v30h-30z" />
+              <path android:fillColor="#FF5252" android:pathData="M56,56h30v30h-30z" />
+          </vector>
+          EOF_FILE
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_FILE
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "quadwin"
+          include(":app")
+          EOF_FILE
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 4windows-apk
+          path: app/build/outputs/apk/debug/*.apk
